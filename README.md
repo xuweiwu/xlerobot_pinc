@@ -298,6 +298,109 @@ This also prepends the repo root to `PYTHONPATH`, so local imports such as `from
 
 </details>
 
+## VR Teleoperation And DAgger
+
+The VR scripts share one control package in [`src/lerobot/robots/xlerobot_pinc/vr_teleop/`](src/lerobot/robots/xlerobot_pinc/vr_teleop/). XLeVR validates browser controller frames before they enter the control queue, the shared teleoperator converts valid goals into `XLerobotPinc.send_action()` keys, and the example scripts are thin entrypoints:
+
+```bash
+python examples/xlerobot_pinc/vr_teleop_dualarm.py
+python examples/xlerobot_pinc/vr_teleop_full_body.py
+python examples/xlerobot_pinc/vr_teleop_dualarm_dataset.py
+```
+
+`vr_teleop_dualarm.py` controls arms only. `vr_teleop_full_body.py` controls arms plus the optional mobile base by default; base commands are emitted only when `robot.has_mobile_platform` is true. VR teleop intentionally never commands `head_pan.pos` or `head_tilt.pos`, and headset video/WebRTC feedback is intentionally not part of this path.
+
+Dataset recording orchestration is intentionally kept outside the reusable VR teleop package in `examples/xlerobot_pinc/vr_dataset_recording.py`.
+
+Common CLI use cases:
+
+```bash
+# Dual-arm VR teleop, arms only.
+python examples/xlerobot_pinc/vr_teleop_dualarm.py
+
+# Arms plus optional mobile base.
+python examples/xlerobot_pinc/vr_teleop_full_body.py
+
+# Tune VR scaling without moving to the configured start pose.
+python examples/xlerobot_pinc/vr_teleop_dualarm.py \
+    --skip-start-pose \
+    --vr-pos-scale 0.8 \
+    --vr-rot-scale 0.7 \
+    --precision-scale 0.5 \
+    --gripper-speed-factor 75
+
+# Record a VR dataset with an explicit task and episode budget.
+python examples/xlerobot_pinc/vr_teleop_dualarm_dataset.py \
+    --hf-repo-id ambient-robots/my_dataset \
+    --task-description "your task" \
+    --num-episodes 10 \
+    --episode-time-sec 120
+```
+
+### VR Controls
+
+| Control | Behavior |
+|---|---|
+| Grip, either controller | Arm clutch for that side; press to re-anchor and move, release to hold last safe target |
+| Left trigger | Toggle the left thumbstick between left-gripper control and platform control; the stick must return to neutral before the new mode acts |
+| Thumbstick Y, either controller | Gripper open/close velocity control when that stick is assigned to gripper; release the stick to hold the current gripper position |
+| Thumbstick press | Precision mode for that arm; the arm re-anchors when precision toggles |
+| Right `A` | Move both arms to the configured start pose |
+| Right `B` | Quit live teleop; exit current dataset episode |
+| Right `Y` | Pause hook for DAgger loops |
+| Left `X` | Stop dataset recording |
+| Left thumbstick, full-body VR only | Optional base translation only while the left thumbstick mode is `platform` |
+| Left `X` / `Y`, full-body VR only | Optional base yaw left/right |
+
+The canonical mapping lives in `VRButtonMap`; use CLI/env overrides instead of editing individual scripts.
+
+### Safety Behavior
+
+XLeVR drops malformed controller frames with throttled warnings. Dropped frames include unknown arms, non-finite positions, invalid button/axis payloads, and near-zero or badly scaled quaternions.
+
+Each arm tracks the last received VR frame. If an engaged controller stream is older than `stale_timeout_s` (default `0.25`), the arm is marked stale, motion deltas are ignored, and the last safe target keeps being sent. When fresh frames return while the grip is still held, motion does not resume until a reset/re-anchor happens. The browser receives feedback containing connected, engaged, stale, re-anchor, precision, latency, and fault state.
+
+XLeVR also forwards idle thumbstick frames while the stick is active, plus the neutral frame after it returns to center, so gripper/base commands stop explicitly instead of relying on stale input state.
+
+### Tunables
+
+Common VR teleop tunables are centralized in `XLerobotPincVRTeleopConfig`:
+
+- `vr_pos_scale`, `vr_rot_scale`, `precision_scale`
+- `stale_timeout_s`
+- `pos_filter_cutoff_hz`, `rot_filter_cutoff_hz`
+- `max_pos_vel_mps`, `max_rot_vel_radps`
+- `gripper_speed_factor`
+- `trigger_toggle_threshold`
+- `button_map`
+- `enable_platform_teleop`
+
+Use CLI flags such as `--vr-pos-scale`, `--vr-rot-scale`, `--precision-scale`, `--stale-timeout-s`, `--max-pos-vel-mps`, `--max-rot-vel-radps`, `--trigger-toggle-threshold`, `--gripper-speed-factor`, `--precision-button`, `--enable-platform-teleop`, and `--disable-platform-teleop`. The same core values can be overridden with env vars such as `XLEROBOT_VR_POS_SCALE`, `XLEROBOT_VR_ROT_SCALE`, `XLEROBOT_VR_PRECISION_SCALE`, `XLEROBOT_VR_STALE_TIMEOUT_S`, `XLEROBOT_VR_MAX_POS_VEL_MPS`, `XLEROBOT_VR_MAX_ROT_VEL_RADPS`, `XLEROBOT_VR_TRIGGER_TOGGLE_THRESHOLD`, `XLEROBOT_VR_GRIPPER_SPEED_FACTOR`, and `XLEROBOT_VR_ENABLE_PLATFORM_TELEOP`.
+
+DAgger or calibration loops can update the live teleop object with `teleop.update_settings(vr_pos_scale=..., stale_timeout_s=...)`; scale, deadzone, filter, per-tick cap, gripper-speed, stale-timeout, and base-enable fields are read by the running control loop.
+
+The bundled XLeVR YAML uses separate `vr_to_robot_pos_scale` and `vr_to_robot_ori_scale` keys. Leave them at `1.0` unless you explicitly want to scale deltas before they reach the shared XLerobotPinc teleop layer.
+
+### DAgger Hooks
+
+Use `XLerobotPincVRTeleoperator` for intervention loops:
+
+```python
+teleop = XLerobotPincVRTeleoperator(robot)
+teleop.connect()
+teleop.seed_from_observation(robot.get_observation())
+
+if teleop.is_handoff_pressed():
+    action = teleop.get_action()
+else:
+    action = policy_action
+
+robot.send_action(action)
+teleop.publish_state()
+```
+
+The public hooks are `connect()`, `disconnect()`, `get_action()`, `is_engaged()`, `is_handoff_pressed()`, `is_pause_pressed()`, `seed_from_observation(obs)`, `update_settings(...)`, and `publish_state()`. `get_action()` returns only dual-arm `.pos` keys and optional base `.vel` keys. Head keys are filtered out before actions are sent.
+
 ## Acknowledgements
 
 `xlerobot_pinc` is extended from [XLeRobot](https://github.com/Vector-Wangel/XLeRobot). Both the robot platform and parts of the software stack build on that upstream project, including the bundled `XLeVR` VR teleoperation module.
