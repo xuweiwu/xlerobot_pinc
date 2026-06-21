@@ -7,6 +7,7 @@
 ## Paths currently linked into `lerobot`
 
 - `src/lerobot/robots/xlerobot_pinc`
+  Includes the robot-local `vr_teleop/` control package.
 - `src/lerobot/robots/so107_follower`
 - `src/lerobot/model/kinematics.py`
 - `src/lerobot/utils/quadratic_spline_via_ipol.py`
@@ -17,6 +18,8 @@
 - `examples/`
 - `XLeVR/`
 - root helper files such as `load_xlerobot_env.sh`
+
+VR teleop spans both linked and local paths: the reusable robot-side control package is linked through `src/lerobot/robots/xlerobot_pinc`, while example CLIs, dataset recording, and browser-side XLeVR files remain local unless the sync workflow is explicitly expanded.
 
 ## Verification checklist
 
