@@ -20,6 +20,9 @@ AFRAME.registerComponent('controller-updater', {
     this.rightGripDown = false;
     this.leftTriggerDown = false;
     this.rightTriggerDown = false;
+    this.leftSequence = 0;
+    this.rightSequence = 0;
+    this.latestFeedback = null;
 
     // --- Status reporting ---
     this.lastStatusUpdate = 0;
@@ -61,7 +64,16 @@ AFRAME.registerComponent('controller-updater', {
         this.reportVRStatus(false);
       };
       this.websocket.onmessage = (event) => {
-        console.log(`WebSocket message received: ${event.data}`); // Log any messages from server
+        try {
+          const message = JSON.parse(event.data);
+          if (message.type === 'teleop_feedback') {
+            this.latestFeedback = message.payload;
+            return;
+          }
+        } catch (error) {
+          // Keep logging non-JSON server messages for debugging.
+        }
+        console.log(`WebSocket message received: ${event.data}`);
       };
     } catch (error) {
         console.error(`Failed to create WebSocket connection to ${websocketUrl}:`, error);
@@ -356,18 +368,26 @@ AFRAME.registerComponent('controller-updater', {
     // Collect data from both controllers
     const leftController = {
         hand: 'left',
+        sequence: ++this.leftSequence,
+        timestamp: Date.now(),
         position: null,
         rotation: null,
         gripActive: false,
-        trigger: 0
+        trigger: 0,
+        axes: [],
+        buttons: {}
     };
     
     const rightController = {
         hand: 'right',
+        sequence: ++this.rightSequence,
+        timestamp: Date.now(),
         position: null,
         rotation: null,
         gripActive: false,
-        trigger: 0
+        trigger: 0,
+        axes: [],
+        buttons: {}
     };
     
     // Collect headset data
@@ -440,7 +460,11 @@ AFRAME.registerComponent('controller-updater', {
                 x: leftGamepad.axes[2] || 0,
                 y: leftGamepad.axes[3] || 0
             };
+            leftController.axes = Array.from(leftGamepad.axes || []);
             leftController.buttons = {
+                trigger: !!leftGamepad.buttons[0]?.pressed,
+                grip: this.leftGripDown,
+                thumbstick: !!leftGamepad.buttons[3]?.pressed,
                 X: !!leftGamepad.buttons[4]?.pressed,
                 Y: !!leftGamepad.buttons[5]?.pressed,
             };
@@ -512,7 +536,11 @@ AFRAME.registerComponent('controller-updater', {
                 x: rightGamepad.axes[2] || 0,
                 y: rightGamepad.axes[3] || 0
             };
+            rightController.axes = Array.from(rightGamepad.axes || []);
             rightController.buttons = {
+                trigger: !!rightGamepad.buttons[0]?.pressed,
+                grip: this.rightGripDown,
+                thumbstick: !!rightGamepad.buttons[3]?.pressed,
                 A: !!rightGamepad.buttons[4]?.pressed,
                 B: !!rightGamepad.buttons[5]?.pressed,
             };

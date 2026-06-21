@@ -71,8 +71,11 @@
             <h3>🎮 Control Parameters</h3>
             <div class="form-row">
               <div class="form-group">
-                <label for="vrScale">VR Scale Factor</label>
-                <input type="number" id="vrScale" name="vrScale" step="0.1" min="0.1" max="5.0">
+                <label for="vrPosScale">VR Position Scale</label>
+                <input type="number" id="vrPosScale" name="vrPosScale" step="0.1" min="0.1" max="5.0">
+
+                <label for="vrOriScale">VR Orientation Scale</label>
+                <input type="number" id="vrOriScale" name="vrOriScale" step="0.1" min="0.1" max="5.0">
               </div>
               <div class="form-group">
                 <label for="sendInterval">Send Interval (ms)</label>
@@ -281,4 +284,4 @@
       });
     </script>
   </body>
-</html> 
+</html>

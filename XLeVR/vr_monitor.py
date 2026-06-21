@@ -13,6 +13,7 @@ import threading
 import http.server
 import ssl
 import socket
+import queue
 from pathlib import Path
 from typing import Optional
 from collections import deque
@@ -176,12 +177,24 @@ class VRMonitor:
         self.is_running = False
         self.print_goal = print_goal
         self._goal_lock = threading.Lock()  # Add thread lock
+        self.ready_event = threading.Event()
+        self._feedback_queue = queue.Queue()
 
         # per-arm goal queues
         self._goal_queues = {
             "left": deque(),
             "right": deque(),
             "headset": deque(),
+        }
+        self._latest_goals = {
+            "left": None,
+            "right": None,
+            "headset": None,
+        }
+        self._latest_buttons = {
+            "left": {},
+            "right": {},
+            "headset": {},
         }
     
     def initialize(self):
@@ -242,8 +255,12 @@ class VRMonitor:
             
             # Start VR server
             await self.vr_server.start()
+            if not getattr(self.vr_server, "is_running", False):
+                print("❌ VR WebSocket server failed to start")
+                return
             
             self.is_running = True
+            self.ready_event.set()
             print("✅ VR Monitor is now running")
             
             # Display connection information
@@ -271,8 +288,10 @@ class VRMonitor:
         
         while self.is_running:
             try:
+                await self._drain_feedback_queue()
+
                 # Wait for command with 1-second timeout
-                goal = await asyncio.wait_for(self.command_queue.get(), timeout=1.0)
+                goal = await asyncio.wait_for(self.command_queue.get(), timeout=0.05)
                 if self.print_goal:
                     self.print_control_goal(goal)
                 
@@ -282,14 +301,45 @@ class VRMonitor:
                     # Put goal into the per-arm queue
                     if goal.arm in self._goal_queues:
                         self._goal_queues[goal.arm].append(goal)
+                        self._latest_goals[goal.arm] = goal
+                        buttons = getattr(goal, "normalized_buttons", None) or getattr(goal, "buttons", None) or {}
+                        self._latest_buttons[goal.arm] = dict(buttons)
                 
             except asyncio.TimeoutError:
-                # Timeout, continue loop
+                await self._drain_feedback_queue()
                 continue
             except Exception as e:
                 print(f"❌ Error processing command: {e}")
                 import traceback
                 print(f"Traceback: {traceback.format_exc()}")
+
+    async def _drain_feedback_queue(self):
+        """Send queued feedback messages to connected browser clients."""
+        if not self.vr_server:
+            return
+
+        while True:
+            try:
+                payload = self._feedback_queue.get_nowait()
+            except queue.Empty:
+                return
+            await self.vr_server.broadcast_feedback(payload)
+
+    def publish_feedback(self, payload: dict) -> None:
+        """Thread-safe feedback path from teleop loops to the VR browser."""
+        self._feedback_queue.put(payload)
+
+    def get_latest_goal(self, arm: str):
+        """Return the latest goal seen for an arm without consuming queued goals."""
+        with self._goal_lock:
+            return self._latest_goals.get(arm)
+
+    def get_latest_buttons(self, arm: str | None = None):
+        """Return latest normalized buttons without consuming queued goals."""
+        with self._goal_lock:
+            if arm is not None:
+                return dict(self._latest_buttons.get(arm, {}))
+            return {key: dict(value) for key, value in self._latest_buttons.items()}
     
     def pop_ordered_goals_for_arm(self, arm: str):
         """
@@ -339,11 +389,13 @@ class VRMonitor:
           - "headset"-> clear only headset queue
         """
         if arm is None:
-            for q in self._goal_queues.values():
-                q.clear()
+            with self._goal_lock:
+                for q in self._goal_queues.values():
+                    q.clear()
         else:
-            if arm in self._goal_queues:
-                self._goal_queues[arm].clear()
+            with self._goal_lock:
+                if arm in self._goal_queues:
+                    self._goal_queues[arm].clear()
 
     
     def print_control_goal(self, goal):
@@ -365,6 +417,10 @@ class VRMonitor:
             print(f"   Thumbstick: x={goal.thumbstick['x']:.2f}, y={goal.thumbstick['y']:.2f}")
         if goal.buttons is not None:
             print(f"   Buttons: {goal.buttons}")
+        if getattr(goal, "sequence", None) is not None:
+            print(f"   Sequence: {goal.sequence}")
+        if getattr(goal, "latency_ms", None) is not None:
+            print(f"   Latency: {goal.latency_ms:.1f} ms")
         if goal.metadata:
             print(f"   Metadata: {goal.metadata}")
         
@@ -373,6 +429,7 @@ class VRMonitor:
     async def stop_monitoring(self):
         """Stop monitoring"""
         self.is_running = False
+        self.ready_event.clear()
         
         if self.vr_server:
             await self.vr_server.stop()

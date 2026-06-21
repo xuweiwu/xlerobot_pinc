@@ -27,6 +27,18 @@ class ControlGoal:
     thumbstick: Optional[Dict[str, Any]] = None    # thumbstick info
     buttons: Optional[Dict[str, Any]] = None       # buttons info
     vr_ctrl_rotation: Optional[Rotation] = None    # vr ctrl original rotation when grip pressed
+
+    # Optional VR frame metadata for safety, diagnostics, and DAgger intervention.
+    sequence: Optional[int] = None
+    client_timestamp: Optional[float] = None
+    server_timestamp: Optional[float] = None
+    latency_ms: Optional[float] = None
+    controller_position: Optional[np.ndarray] = None
+    controller_orientation: Optional[np.ndarray] = None  # quaternion [x, y, z, w]
+    axes: Optional[list[float]] = None
+    normalized_buttons: Optional[Dict[str, Any]] = None
+    stale: bool = False
+    precision: bool = False
     
     # Additional data for debugging/monitoring
     metadata: Optional[Dict[str, Any]] = None
@@ -54,4 +66,4 @@ class BaseInputProvider(ABC):
             await self.command_queue.put(goal)
         except Exception as e:
             # Handle queue full or other errors
-            pass 
+            pass

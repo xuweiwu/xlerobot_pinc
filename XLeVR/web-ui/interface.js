@@ -41,7 +41,8 @@ function populateSettingsForm(config) {
   document.getElementById('hostIp').value = config.network?.host_ip || '';
   
   // Control parameters
-  document.getElementById('vrScale').value = config.robot?.vr_to_robot_scale || '';
+  document.getElementById('vrPosScale').value = config.robot?.vr_to_robot_pos_scale || '';
+  document.getElementById('vrOriScale').value = config.robot?.vr_to_robot_ori_scale || '';
   document.getElementById('sendInterval').value = (config.robot?.send_interval * 1000) || ''; // Convert to ms
   document.getElementById('posStep').value = config.control?.keyboard?.pos_step || '';
   document.getElementById('angleStep').value = config.control?.keyboard?.angle_step || '';
@@ -103,7 +104,8 @@ function saveConfiguration() {
         port: formData.get('rightArmPort'),
         enabled: true
       },
-      vr_to_robot_scale: parseFloat(formData.get('vrScale')),
+      vr_to_robot_pos_scale: parseFloat(formData.get('vrPosScale')),
+      vr_to_robot_ori_scale: parseFloat(formData.get('vrOriScale')),
       send_interval: parseFloat(formData.get('sendInterval')) / 1000 // Convert from ms
     },
     network: {
@@ -421,4 +423,4 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // Handle window resize
-window.addEventListener('resize', updateUIForDevice); 
+window.addEventListener('resize', updateUIForDevice);

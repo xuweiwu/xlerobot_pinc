@@ -14,7 +14,8 @@ robot:
     name: Right Arm
     port: /dev/ttySO100blue
     enabled: true
-  vr_to_robot_scale: 1
+  vr_to_robot_pos_scale: 1.0
+  vr_to_robot_ori_scale: 1.0
   send_interval: 0.05
 control:
   keyboard:
